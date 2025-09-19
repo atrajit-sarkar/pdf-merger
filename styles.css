@@ -356,8 +356,8 @@ body {
     display: flex;
     align-items: center;
     gap: 1rem;
-    transition: all var(--transition-smooth);
-    cursor: grab;
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+    cursor: default;
 }
 
 .file-item:hover {
@@ -365,18 +365,34 @@ body {
     transform: translateX(5px);
 }
 
-.file-item.dragging {
-    opacity: 0.5;
-    transform: rotate(5deg);
+/* SortableJS states */
+.drag-chosen {
+    box-shadow: 0 8px 30px rgba(102, 126, 234, 0.4), 0 0 0 1px var(--border-glow) inset;
+}
+
+.drag-ghost {
+    opacity: 0.6;
+    background: rgba(255, 255, 255, 0.06);
+    transform: rotate(1deg) scale(0.99);
+}
+
+.drag-dragging {
+    cursor: grabbing;
+}
+
+.files-list .file-item {
+    will-change: transform;
 }
 
 .file-icon {
     font-size: 2rem;
     opacity: 0.7;
+    cursor: grab;
 }
 
 .file-info {
     flex: 1;
+    cursor: grab;
 }
 
 .file-name {
@@ -402,6 +418,11 @@ body {
     padding: 0.5rem;
     border-radius: 50%;
     transition: all var(--transition-fast);
+}
+
+.file-action:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .file-action:hover {

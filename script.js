@@ -5,6 +5,7 @@ class PDFMerger {
         this.dragCounter = 0;
         this.initializeElements();
         this.bindEvents();
+        this.initSortable();
     }
 
     initializeElements() {
@@ -41,6 +42,40 @@ class PDFMerger {
         document.addEventListener('dragenter', (e) => e.preventDefault());
         document.addEventListener('dragover', (e) => e.preventDefault());
         document.addEventListener('drop', (e) => e.preventDefault());
+    }
+
+    initSortable() {
+        // Initialize SortableJS for smooth drag & drop reordering if available
+        if (window.Sortable) {
+            this.sortable = new Sortable(this.filesList, {
+                animation: 180,
+                easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+                ghostClass: 'drag-ghost',
+                chosenClass: 'drag-chosen',
+                dragClass: 'drag-dragging',
+                // Only allow dragging from non-action areas
+                handle: '.file-icon, .file-info',
+                // Prevent drag start when clicking on buttons/actions
+                filter: 'button, .file-action',
+                preventOnFilter: true,
+                fallbackOnBody: true,
+                swapThreshold: 0.65,
+                onStart: () => {
+                    // Avoid full re-rendering while dragging
+                    this.suspendRerender = true;
+                },
+                onEnd: () => {
+                    // Resume re-render after drag with button states refresh
+                    this.suspendRerender = false;
+                    this.refreshMoveButtonsState();
+                },
+                onUpdate: () => {
+                    // Sync internal array order to DOM order
+                    const orderedIds = Array.from(this.filesList.children).map(el => el.dataset.fileId);
+                    this.files.sort((a, b) => orderedIds.indexOf(String(a.id)) - orderedIds.indexOf(String(b.id)));
+                }
+            });
+        }
     }
 
     handleDragEnter(e) {
@@ -118,7 +153,13 @@ class PDFMerger {
     updateUI() {
         if (this.files.length > 0) {
             this.filesSection.style.display = 'block';
-            this.renderFilesList();
+            // Avoid re-rendering while a drag is in progress to keep animations smooth
+            if (!this.suspendRerender) {
+                this.renderFilesList();
+            } else {
+                // Update only move buttons state during drag to keep UI accurate
+                this.refreshMoveButtonsState();
+            }
             this.mergeBtn.disabled = this.files.length < 2;
         } else {
             this.filesSection.style.display = 'none';
@@ -152,6 +193,12 @@ class PDFMerger {
             this.addFileItemListeners(fileItem, fileObj.id, index);
             this.filesList.appendChild(fileItem);
         });
+
+        // After (re)render, ensure Sortable recognizes the new DOM
+        if (this.sortable) {
+            this.sortable.option('disabled', false);
+        }
+        this.refreshMoveButtonsState();
     }
 
     addFileItemListeners(fileItem, fileId, index) {
@@ -159,42 +206,24 @@ class PDFMerger {
         const removeBtn = fileItem.querySelector('.file-remove');
         removeBtn.addEventListener('click', () => this.removeFile(fileId));
 
-        // Move up
+        // Move up (swap with previous item at click time)
         const moveUpBtn = fileItem.querySelector('.file-move-up');
-        if (!moveUpBtn.disabled) {
-            moveUpBtn.addEventListener('click', () => this.moveFile(index, index - 1));
-        }
-
-        // Move down
-        const moveDownBtn = fileItem.querySelector('.file-move-down');
-        if (!moveDownBtn.disabled) {
-            moveDownBtn.addEventListener('click', () => this.moveFile(index, index + 1));
-        }
-
-        // Drag and drop for reordering
-        fileItem.addEventListener('dragstart', (e) => {
-            e.dataTransfer.setData('text/plain', fileId);
-            fileItem.classList.add('dragging');
-        });
-
-        fileItem.addEventListener('dragend', () => {
-            fileItem.classList.remove('dragging');
-        });
-
-        fileItem.addEventListener('dragover', (e) => {
-            e.preventDefault();
-        });
-
-        fileItem.addEventListener('drop', (e) => {
-            e.preventDefault();
-            const draggedFileId = e.dataTransfer.getData('text/plain');
-            const draggedIndex = this.files.findIndex(f => f.id == draggedFileId);
-            const targetIndex = this.files.findIndex(f => f.id == fileId);
-            
-            if (draggedIndex !== -1 && targetIndex !== -1 && draggedIndex !== targetIndex) {
-                this.moveFile(draggedIndex, targetIndex);
+        moveUpBtn.addEventListener('click', () => {
+            const currentIndex = this.files.findIndex(f => String(f.id) === String(fileId));
+            if (currentIndex > 0) {
+                this.moveFile(currentIndex, currentIndex - 1);
             }
         });
+
+        // Move down (swap with next item at click time)
+        const moveDownBtn = fileItem.querySelector('.file-move-down');
+        moveDownBtn.addEventListener('click', () => {
+            const currentIndex = this.files.findIndex(f => String(f.id) === String(fileId));
+            if (currentIndex !== -1 && currentIndex < this.files.length - 1) {
+                this.moveFile(currentIndex, currentIndex + 1);
+            }
+        });
+        // Native drag handlers removed; SortableJS manages drag interactions
     }
 
     removeFile(fileId) {
@@ -211,7 +240,71 @@ class PDFMerger {
 
         const [movedFile] = this.files.splice(fromIndex, 1);
         this.files.splice(toIndex, 0, movedFile);
-        this.updateUI();
+        // Update DOM directly for smoothness
+        const items = Array.from(this.filesList.children);
+        const movedEl = items[fromIndex];
+        const referenceEl = items[toIndex];
+        const movedRectBefore = movedEl ? movedEl.getBoundingClientRect() : null;
+        const refRectBefore = referenceEl ? referenceEl.getBoundingClientRect() : null;
+
+        if (movedEl && referenceEl) {
+            if (fromIndex < toIndex) {
+                referenceEl.after(movedEl);
+            } else {
+                referenceEl.before(movedEl);
+            }
+        } else {
+            // Fallback: full re-render if DOM mismatch
+            this.renderFilesList();
+        }
+
+        // FLIP-style animation for smoother swaps
+        if (movedEl) {
+            const movedRectAfter = movedEl.getBoundingClientRect();
+            const deltaY = movedRectBefore ? (movedRectBefore.top - movedRectAfter.top) : 0;
+            if (Math.abs(deltaY) > 0) {
+                movedEl.style.transition = 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)';
+                movedEl.style.transform = `translateY(${deltaY}px)`;
+                requestAnimationFrame(() => {
+                    movedEl.style.transform = 'translateY(0)';
+                    const cleanup = () => {
+                        movedEl.style.transition = '';
+                        movedEl.style.transform = '';
+                        movedEl.removeEventListener('transitionend', cleanup);
+                    };
+                    movedEl.addEventListener('transitionend', cleanup);
+                });
+            }
+        }
+        if (referenceEl) {
+            const refRectAfter = referenceEl.getBoundingClientRect();
+            const deltaYRef = refRectBefore ? (refRectBefore.top - refRectAfter.top) : 0;
+            if (Math.abs(deltaYRef) > 0) {
+                referenceEl.style.transition = 'transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1)';
+                referenceEl.style.transform = `translateY(${deltaYRef}px)`;
+                requestAnimationFrame(() => {
+                    referenceEl.style.transform = 'translateY(0)';
+                    const cleanupRef = () => {
+                        referenceEl.style.transition = '';
+                        referenceEl.style.transform = '';
+                        referenceEl.removeEventListener('transitionend', cleanupRef);
+                    };
+                    referenceEl.addEventListener('transitionend', cleanupRef);
+                });
+            }
+        }
+        this.refreshMoveButtonsState();
+        this.mergeBtn.disabled = this.files.length < 2;
+    }
+
+    refreshMoveButtonsState() {
+        const items = Array.from(this.filesList.children);
+        items.forEach((el, idx) => {
+            const upBtn = el.querySelector('.file-move-up');
+            const downBtn = el.querySelector('.file-move-down');
+            if (upBtn) upBtn.disabled = idx === 0;
+            if (downBtn) downBtn.disabled = idx === items.length - 1;
+        });
     }
 
     clearFiles() {
